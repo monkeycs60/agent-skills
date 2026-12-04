@@ -32,7 +32,7 @@ curl -s -X POST https://api.parallel.ai/v1/search \
 }
 ```
 
-Data: queries and results sent to the free MCP or the pay-as-you-go API are kept and may train Parallel's models, de-identified. Zero data retention exists only on the Scale plan ($1,000 a month, after a signed agreement: synchronous APIs then keep nothing, asynchronous ones keep content up to 8 days) and on Enterprise, and the MCP needs the authenticated `search.parallel.ai/mcp-oauth` endpoint for it. Sources read on 2026-12-04: docs.parallel.ai/resources/faqs, parallel.ai/pricing, parallel.ai/customer-terms (effective 2026-11-10).
+Data: Parallel keeps queries and may train on them below its Scale plan, see [What each engine keeps](#what-each-engine-keeps).
 
 API pitfalls: once the account's credit is gone, every API call answers HTTP 402, search included, while the MCP keeps working for free. `max_results` is rejected at the root; `processor` and `max_chars_per_result` are deprecated in favour of `mode` and `excerpts.max_chars_per_result`. The MCP endpoint is `search.parallel.ai/mcp`, never `mcp.parallel.ai`.
 
@@ -134,6 +134,21 @@ Fetch by polling `/v1/tasks/runs/<id>` then `/result`, in the background (`run_i
 | `core` | comparison, 1 to 5 min | $0.025 |
 | `pro` | real market study | $0.100 |
 | `ultra` → `ultra8x` | never without the user's approval | $0.30 → $2.40 |
+
+## What each engine keeps
+
+Read on 2026-12-04 on each vendor's own pages. Plans in use: free or pay-as-you-go, none with zero data retention.
+
+| Engine | What it keeps | Use of the data | Zero retention | Source |
+|---|---|---|---|---|
+| Parallel, MCP and API | queries and results | may train its models on them, de-identified | Scale plan ($1,000 a month, signed agreement) or Enterprise. MCP: only through `search.parallel.ai/mcp-oauth` | docs FAQ, pricing page, customer terms effective 2026-11-10 |
+| Exa, MCP and API | query text and results | trains and fine-tunes its models on queries | Growth plan ($1,000 a month, billed yearly) or Enterprise, own API key only | privacy policy updated 2026-06-29, pricing FAQ |
+| Tavily, MCP and API | queries, unless "Allow use of query data" is off in app.tavily.com settings | may use part of the queries to improve its answers | that setting off: queries neither stored nor used. Enterprise zero retention on request | privacy policy updated 2025-11-24, help center |
+| Tavily, fallback | when its own index has nothing, the query goes to a third-party index such as Google, without account or IP | that index's own policy | none | Tavily privacy policy |
+| Firecrawl Cloud, `firecrawl` CLI | requests and results in the account's activity logs, search queries at its upstream search provider | the terms grant it an irrevocable licence on any content submitted | Enterprise only (`zeroDataRetention`, `enterprise: ["zdr"]`) | security docs, terms revised 2026-10-07 |
+| Firecrawl Local | nothing leaves the machine, except a blocked page handed to Firecrawl Cloud | as Firecrawl Cloud for that page | `FIRECRAWL_CLOUD=off` keeps every URL local | |
+| `reddit` MCP | Reddit sees the query, under an anonymous app token | Reddit's policy | none | |
+| `reddit-browser` | Reddit sees the query under the user's own account | Reddit's policy | none | |
 
 ## Monthly free quotas
 
