@@ -48,7 +48,8 @@ This is where you stand out from a classic brainstorm. You LOOK for real data.
 1. **The agent's web search** (always available)
    - Direct and indirect competitors, ideas already tried and abandoned, articles and analyses of the field
    - Orders of magnitude for the market, competitor pricing, signs of growth or decline
-2. **Reddit**, if a Reddit MCP server is installed (for example `reddit-mcp-buddy`, free, no key), otherwise web search with `site:reddit.com`
+2. **Reddit**, through a Reddit MCP server if one is installed (for example `reddit-readonly-mcp`, free, no key), otherwise web search with `site:reddit.com`.
+   Since 13 November 2026 Reddit refuses logged-out reading: a plain page fetch gets a login wall, and search excerpts are all that comes back without a Reddit MCP.
    - Do people complain about the problem? Which solutions do they already use, and what do they think of them?
    - "I built X" threads, to read real feedback
    - Subreddits by field: r/SaaS, r/startups, r/Entrepreneur, r/indiehackers, r/webdev, r/smallbusiness, r/marketing…

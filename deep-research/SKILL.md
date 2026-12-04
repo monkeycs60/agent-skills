@@ -11,7 +11,7 @@ Answer the user, and write every report or deliverable, in the language of the u
 
 ## Before you start
 - Keys `$PARALLEL_API_KEY`, `$EXA_API_KEY`, `$FIRECRAWL_API_KEY`, `$TAVILY_API_KEY`: in the environment (for example a `keys.env` file loaded by the shell profile). Never hard-code a key in a script.
-- MCP servers: `parallel-search`, `parallel-task`, `exa`, `tavily`, `reddit-mcp-buddy`, Context7. `firecrawl` CLI in the shell.
+- MCP servers: `parallel-search`, `parallel-task`, `exa`, `tavily`, `reddit` (package `reddit-readonly-mcp`, no key), Context7. In the shell: the `firecrawl` CLI (Firecrawl Cloud, for search) and the `firecrawl-local` binary (reading on this machine).
 - Budget: around $0.10 per study. Above **$0.75**, stop and ask the user, stating what has been spent and what the rest would cost. This threshold only covers tier 3 (Parallel Task, Responses).
 
 ## The five-step protocol
@@ -30,12 +30,12 @@ Never depend on a single engine: each one sees a different web. No engine is gat
 
 | Tier | Tools | When |
 |---|---|---|
-| 0, free | Context7, `reddit-mcp-buddy`, `WebFetch`, `WebSearch` | first; a technical docs question often stops here |
+| 0, free | Context7, `reddit` MCP, `WebFetch`, `WebSearch` | first; a technical docs question often stops here |
 | 1, engines | **Parallel Search** (the reference, start with it), Exa, Tavily, `firecrawl search` | as the topic requires |
-| 2, heavy reading | `firecrawl crawl` / `map`, Parallel Extract | a whole site or doc, a batch of known URLs |
+| 2, heavy reading | `firecrawl-local` scrape, crawl, map: on this machine, no credits, no rate limit | a primary source to read in full, a batch of known URLs, a whole site or doc |
 | 3, pay per call | Parallel Task, Responses | the contrarian; the only line that weighs on the budget |
 
-Always run at least one Parallel pass restricted to `reddit.com` and `news.ycombinator.com`: that is where real usage signal lives. Drop what falls outside the time window, and say when a key source is too old.
+Always run at least one community pass, where real usage signal lives: the free `parallel-search` MCP with `site:reddit.com` and `site:news.ycombinator.com` queries finds the threads, then the `reddit` MCP reads the best ones in full, with scores and comments (fallback: `scripts/reddit-browser`, through the user's logged-in Chrome). Drop what falls outside the time window, and say when a key source is too old.
 
 These signals call for one more engine:
 1. Fewer than four distinct sources within the time window.
@@ -58,6 +58,8 @@ Source hierarchy:
 
 **No number in the document comes from level 6**: a number without a dated primary source stays out of the document.
 
+Read a pricing page, or any page whose number goes into the document, with Chrome forced and in English (`LANG=en_US.UTF-8 firecrawl-local scrape <url> --browser always --markdown --public-only`), then check the expected number is in the output. In the default mode, a tab loaded in JavaScript comes back missing without a warning.
+
 ### 5. Write the document
 Standalone HTML in `/tmp` (CSS and JS inline), copied to `~/Downloads/` and opened in Chrome. Structure:
 1. **Verdict**: the recommendation in one paragraph, before any data
@@ -73,6 +75,7 @@ Standalone HTML in `/tmp` (CSS and JS inline), copied to `~/Downloads/` and open
 - **Never cut engines or queries to save money**: at normal volume, tiers 0 to 2 stay within free quotas; cutting damages the result, not the bill.
 - **Call out marketing.** A vendor's blog ranking itself first in its own comparison, generated SEO putting an unknown on top: name it in the document instead of ignoring it.
 - **Date the document's shelf life** and say what will need rechecking.
+- **Nothing confidential in a query.** Client names tied to internal facts, internal figures and personal data stay out of every search query and Task input: phrase the query in generic terms. Parallel keeps what its free MCP and its pay-as-you-go API receive and may train its models on it, de-identified. Zero data retention starts at its $1,000-a-month plan ([references/engines.md](references/engines.md)). Treat any engine whose terms you have not read the same way.
 - **Never smooth over a contradiction.** Unresolved, it is written as is; never an invented average.
 - **Own your mistakes.** When the delegated report corrects the manual pass, say so and fix the document.
 - **Wording**: never an em dash or a semicolon in the deliverable's text. Tables for everything comparable. `TODO` block at the end of the reply.
@@ -88,4 +91,4 @@ This file is the canonical protocol, shared between Claude Code and Codex: a Cod
 | Extra engine | | MCP `brave-search` |
 
 ## References (read only when the step requires it)
-- [references/engines.md](references/engines.md) (`~/.claude/skills/deep-research/references/engines.md`): Parallel, Exa and Task `curl` calls, API pitfalls, each engine's strength, Firecrawl flags and CLI path, free quotas, Parallel pricing, key rotation. Read before the first API call or to estimate a cost.
+- [references/engines.md](references/engines.md) (`~/.claude/skills/deep-research/references/engines.md`): Parallel, Exa and Task `curl` calls, API pitfalls, each engine's strength, Firecrawl flags and CLI path, Firecrawl Local commands and pitfalls, Reddit access, free quotas, Parallel pricing, key rotation. Read before the first API call, the first `firecrawl-local` read, or to estimate a cost.

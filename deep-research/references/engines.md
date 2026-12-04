@@ -5,7 +5,7 @@
 | Need | Tool | Cost |
 |---|---|---|
 | Docs for a library, framework, SDK, CLI | **Context7**, never web search for this | free |
-| Reddit threads and subreddits | MCP `reddit-mcp-buddy` | free |
+| Reddit search, a thread with every comment and its score | MCP `reddit` (`reddit-readonly-mcp`), see [Reddit](#reddit) | free, no key |
 | Read a page whose URL you already have | `WebFetch` | tokens only |
 | Simple factual question, one expected answer | native `WebSearch` | included in the subscription |
 
@@ -22,7 +22,7 @@ curl -s -X POST https://api.parallel.ai/v1/search \
 ```
 
 - Results carry a **publication date**: that is what makes the freshness filter real.
-- Community pass restricted to Reddit and Hacker News:
+- Community pass: through the free MCP, put `site:reddit.com` and `site:news.ycombinator.com` in `search_queries`. Through the API, the same restriction is a source policy:
 
 ```json
 "advanced_settings": {
@@ -32,7 +32,9 @@ curl -s -X POST https://api.parallel.ai/v1/search \
 }
 ```
 
-API pitfalls: `max_results` is rejected at the root; `processor` and `max_chars_per_result` are deprecated in favour of `mode` and `excerpts.max_chars_per_result`. The MCP endpoint is `search.parallel.ai/mcp`, never `mcp.parallel.ai`.
+Data: queries and results sent to the free MCP or the pay-as-you-go API are kept and may train Parallel's models, de-identified. Zero data retention exists only on the Scale plan ($1,000 a month, after a signed agreement: synchronous APIs then keep nothing, asynchronous ones keep content up to 8 days) and on Enterprise, and the MCP needs the authenticated `search.parallel.ai/mcp-oauth` endpoint for it. Sources read on 2026-12-04: docs.parallel.ai/resources/faqs, parallel.ai/pricing, parallel.ai/customer-terms (effective 2026-11-10).
+
+API pitfalls: once the account's credit is gone, every API call answers HTTP 402, search included, while the MCP keeps working for free. `max_results` is rejected at the root; `processor` and `max_chars_per_result` are deprecated in favour of `mode` and `excerpts.max_chars_per_result`. The MCP endpoint is `search.parallel.ai/mcp`, never `mcp.parallel.ai`.
 
 ### The other engines, for what they do best
 
@@ -65,12 +67,53 @@ Reflex: when you find an excellent source, pass its URL to `findSimilar` rather 
 
 npm package `firecrawl-cli` (`npm i -g firecrawl-cli`); with nvm, it is only on the PATH under the Node version that installed it. Help: `firecrawl <command> --help`.
 
-## Tier 2: heavy reading
+## Tier 2: heavy reading with Firecrawl Local
 
-| Need | Tool | Cost |
-|---|---|---|
-| Ingest a site, a whole doc, a full blog | `firecrawl crawl` / `firecrawl map` | Firecrawl credits |
-| Cleanly extract 10 to 100 already identified URLs | Parallel Extract | $0.001 per URL |
+`firecrawl-local` runs scrape, crawl and map on this machine: no credits, no rate limit, JavaScript pages rendered in the installed Chrome, PDFs and Office files parsed locally. Rust crate, installed and updated with `cargo install firecrawl-local` (about 6 minutes of compilation). Search does not run locally: it stays on tier 1.
+
+```bash
+# a batch of known URLs, fetched 16 at a time, one JSON item per page
+firecrawl-local scrape <url> <url> ... --public-only > /tmp/batch.json
+jq -r '.[] | [.data.metadata.sourceURL, .data.source, (.data.blocked // false), (.data.markdown | length)] | @tsv' /tmp/batch.json
+
+# a whole doc or blog, one markdown file per page
+firecrawl-local crawl https://docs.example.com --limit 50 --public-only --out /tmp/pages
+
+# every URL of a site, from its sitemaps and start page
+firecrawl-local map https://docs.example.com --search pricing
+```
+
+`--markdown` concatenates several pages without their URLs: keep it for a single page. `--public-only` refuses localhost and private addresses, which a page carrying hidden instructions could otherwise steer a read towards.
+
+| Trap | What to do |
+|---|---|
+| In the default `--browser auto`, Chrome only starts when the static HTML looks empty: a pricing tab loaded in JavaScript comes back missing, with no warning | Pricing page or number-bearing table: `LANG=en_US.UTF-8 firecrawl-local scrape <url> --browser always --markdown --public-only`, then check the expected number is in the output |
+| Chrome follows the machine's locale: a French locale gets the French page, with `8,00 $US` instead of `$8.00` | `LANG=en_US.UTF-8` on the command |
+| A site with bot protection comes back `"blocked": true`. With the default `FIRECRAWL_CLOUD=auto`, Firecrawl Cloud fetches it instead, marks it `"source": "firecrawl-cloud"` and bills it on the account | Fine for public research. `FIRECRAWL_CLOUD=off` keeps every URL on the machine |
+| No `json` or `summary` format, no browser actions, no agent | Firecrawl Cloud through the `firecrawl` CLI |
+| `firecrawl-local init` rewrites the MCP config of every AI tool on the machine | Never run it: the CLI is enough |
+
+## Reddit
+
+Reddit has refused logged-out reading since 2026-11-13: Firecrawl (Cloud and Local) and WebFetch get a login page, and Reddit no longer issues API keys.
+
+| Need | Tool |
+|---|---|
+| Find the threads on a topic | `parallel-search` MCP with `site:reddit.com` |
+| Search Reddit, read a thread with every comment and its score, a subreddit's top posts | MCP `reddit`: `search_reddit`, `get_post_comments`, `get_top_posts` |
+| The `reddit` MCP fails, or a subreddit's newest posts | `scripts/reddit-browser`, which reads old.reddit.com in the user's logged-in Chrome through agent-browser (`ab`) |
+
+```bash
+~/.claude/skills/deep-research/scripts/reddit-browser search "<query>" [-r <sub>] [-s relevance|new|top|comments] [-t day|week|month|year|all] [-n 25] [-a <after>]
+~/.claude/skills/deep-research/scripts/reddit-browser listing <sub> [-s hot|new|top|rising] [-t week] [-n 25] [-a <after>]
+~/.claude/skills/deep-research/scripts/reddit-browser thread <post url> [-n 100]
+```
+
+| Trap | What to do |
+|---|---|
+| `browse_subreddit` sorted `new` or `hot` answers 403 | `search_reddit` sorted `new`, `get_top_posts`, or `reddit-browser listing <sub> -s new` |
+| The `reddit` MCP borrows the Android app's anonymous token and its internal GraphQL queries: Reddit can break it any day | the `doctor` tool names the failing channel, then switch to `reddit-browser` |
+| `reddit-browser` reads as the user, on their own account. Reddit's user agreement forbids unapproved automated access, and heavy use can get the account restricted | it waits 7 s between reads, stops at 100 reads an hour and pauses 30 min after a refusal (exit code 2). Keep it for what the MCP can't do, never retry it in a loop |
 
 ## Tier 3: Parallel Task, the contrarian
 
@@ -86,6 +129,7 @@ Fetch by polling `/v1/tasks/runs/<id>` then `/result`, in the background (`run_i
 
 | Processor | Use | Cost per run |
 |---|---|---|
+| `lite` | basic metadata, 10 to 60 s | $0.005 |
 | `base` | factual question | $0.010 |
 | `core` | comparison, 1 to 5 min | $0.025 |
 | `pro` | real market study | $0.100 |
@@ -95,10 +139,11 @@ Fetch by polling `/v1/tasks/runs/<id>` then `/result`, in the background (`run_i
 
 | Provider | Free quota | Then |
 |---|---|---|
-| Context7, Reddit MCP, WebFetch | unlimited in practice | |
-| Parallel | 5,000 requests + $5 of credits | $0.005 per `advanced` search |
+| Context7, `reddit` MCP, WebFetch | unlimited in practice | |
+| Parallel | up to 5,000 requests and $5 of credits, the $5 only with a card on file. MCP search stays free | $0.005 per `advanced` search |
 | Exa | $10 of credits, about 1,400 searches | $7 / 1,000 searches, $1 / 1,000 content pages |
-| Firecrawl | 1,000 credits, 2 credits per batch of 10 results, about 500 searches | subscription, rate depends on the tier |
+| Firecrawl Cloud | 1,000 credits, 2 credits per batch of 10 results, about 500 searches. Free plan scrapes capped around 10 per minute | subscription, rate depends on the tier |
+| Firecrawl Local | unlimited, runs on the machine | |
 | Tavily | 1,000 credits | $0.008 per credit |
 
 ## Parallel unit pricing
@@ -107,9 +152,8 @@ Fetch by polling `/v1/tasks/runs/<id>` then `/result`, in the background (`run_i
 |---|---|
 | Search `turbo` / `fast` | $0.001 |
 | Search `basic` / `advanced` | $0.005 |
-| Results beyond 10 | $0.001 / 1,000 |
-| Extract | $0.001 per URL |
-| Task `base` / `core` / `pro` | $0.010 / $0.025 / $0.100 |
+| Results beyond 10 | $0.001 each ($1 / 1,000) |
+| Task `lite` / `base` / `core` / `pro` | $0.005 / $0.010 / $0.025 / $0.100 |
 | Task `ultra` → `ultra8x` | $0.30 → $2.40 |
 | Responses `low` / `medium` / `high` | $0.010 / $0.050 / $0.250 |
 

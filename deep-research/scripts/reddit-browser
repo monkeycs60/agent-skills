@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Reads Reddit through the user's logged-in Chrome (agent-browser `ab`), read only.
+#   reddit-browser search "<query>" [-r sub] [-s relevance|new|top|comments] [-t hour|day|week|month|year|all] [-n 25] [-a after]
+#   reddit-browser listing <sub> [-s hot|new|top|rising] [-t day|week|month|year|all] [-n 25] [-a after]
+#   reddit-browser thread <url or /r/<sub>/comments/<id>/> [-n 100]
+# Exit 2: Reddit blocked the read or the cooldown is running. Wait, never retry in a loop.
+set -euo pipefail
+
+GAP="${REDDIT_BROWSER_GAP:-7}"
+HOURLY_CAP="${REDDIT_BROWSER_HOURLY_CAP:-100}"
+COOLDOWN_S=1800
+STATE="${XDG_CACHE_HOME:-$HOME/.cache}/reddit-browser"
+mkdir -p "$STATE"
+
+usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+
+AB="$(command -v ab || true)"
+if [ -z "$AB" ] || ! "$AB" --version 2>/dev/null | grep -q agent-browser; then
+  for AB in "$HOME/.claude/skills/agent-browser/scripts/ab" "$HOME/.claude/skills/chrome-pilot/scripts/ab"; do
+    [ -x "$AB" ] && break
+  done
+fi
+[ -x "$AB" ] || { echo "reddit-browser: agent-browser (ab) not found" >&2; exit 1; }
+
+[ $# -ge 2 ] || usage
+mode="$1"; target="$2"; shift 2
+sub=""; sort=""; time=""; limit=""; after=""
+while getopts "r:s:t:n:a:" opt; do
+  case "$opt" in
+    r) sub="$OPTARG" ;; s) sort="$OPTARG" ;; t) time="$OPTARG" ;;
+    n) limit="$OPTARG" ;; a) after="$OPTARG" ;; *) usage ;;
+  esac
+done
+case "$mode" in search|listing|thread) ;; *) usage ;; esac
+
+now=$(date +%s)
+if [ -f "$STATE/cooldown" ] && [ "$now" -lt "$(cat "$STATE/cooldown")" ]; then
+  echo "reddit-browser: Reddit blocked a read earlier, cooldown until $(date -d "@$(cat "$STATE/cooldown")" +%H:%M 2>/dev/null || cat "$STATE/cooldown")." >&2
+  exit 2
+fi
+touch "$STATE/requests"
+awk -v t=$((now - 3600)) '$1 > t' "$STATE/requests" > "$STATE/requests.tmp" && mv "$STATE/requests.tmp" "$STATE/requests"
+if [ "$(wc -l < "$STATE/requests")" -ge "$HOURLY_CAP" ]; then
+  echo "reddit-browser: $HOURLY_CAP Reddit reads in the last hour, stop here." >&2
+  exit 2
+fi
+
+pace() {
+  local last wait
+  last=$(cat "$STATE/last" 2>/dev/null || echo 0)
+  wait=$(( last + GAP - $(date +%s) ))
+  [ "$wait" -gt 0 ] && sleep "$wait"
+  date +%s | tee "$STATE/last" >> "$STATE/requests"
+}
+
+case "$("$AB" get url 2>/dev/null | tail -1)" in
+  https://old.reddit.com/*) ;;
+  *) pace; "$AB" open https://old.reddit.com/ >/dev/null ;;
+esac
+
+args=$(jq -cn --arg mode "$mode" --arg target "$target" --arg sub "$sub" --arg sort "$sort" \
+  --arg time "$time" --arg limit "$limit" --arg after "$after" \
+  '{mode:$mode, target:$target, sub:$sub, sort:$sort, time:$time, limit:$limit, after:$after}')
+
+read -r -d '' JS <<'EOF' || true
+(async (a) => {
+  const q = (o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const day = (s) => new Date(s).toISOString().slice(0, 10);
+  const clip = (s, n) => { s = (s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+  let path;
+  if (a.mode === 'search') {
+    path = (a.sub ? '/r/' + a.sub : '') + '/search?' + q({ q: a.target, restrict_sr: a.sub ? 'on' : '', sort: a.sort || 'relevance', t: a.time || 'all', limit: a.limit || 25, after: a.after });
+  } else if (a.mode === 'listing') {
+    path = '/r/' + a.target.replace(/^\/?r\//, '').replace(/\/$/, '') + '/' + (a.sort || 'hot') + '/?' + q({ t: a.time, limit: a.limit || 25, after: a.after });
+  } else {
+    const p = a.target.replace(/^https?:\/\/[^/]+/, '').split('?')[0].replace(/\/?$/, '/');
+    path = p + '.json?' + q({ limit: a.limit || 100, depth: 6, sort: 'top', raw_json: 1 });
+  }
+  const r = await fetch(path, { credentials: 'include' });
+  const text = await r.text();
+  const blocked = r.status === 403 || r.status === 429 || /\/login/.test(r.url)
+    || /blocked by network security|whoa there, pardner|you've been blocked/i.test(text.slice(0, 5000));
+  if (blocked) return JSON.stringify({ blocked: true, status: r.status, url: r.url });
+  if (!r.ok) return JSON.stringify({ error: 'HTTP ' + r.status + ' on ' + path });
+  const out = [];
+  if (a.mode === 'thread') {
+    const j = JSON.parse(text); const p = j[0].data.children[0].data;
+    out.push('# ' + p.title, `r/${p.subreddit} · u/${p.author} · ${day(p.created_utc * 1000)} · ${p.score} points · ${p.num_comments} comments`, 'https://www.reddit.com' + p.permalink);
+    if (p.url && !p.is_self) out.push('Link: ' + p.url);
+    if (p.selftext) out.push('', p.selftext.slice(0, 6000));
+    out.push('', '## Comments');
+    const walk = (cs, d) => cs.forEach((c) => {
+      const x = c.data; const pad = '  '.repeat(d);
+      if (c.kind === 'more') { if (x.count) out.push(`${pad}[${x.count} more replies not loaded: read the parent comment's permalink]`); return; }
+      if (c.kind !== 't1') return;
+      out.push(`${pad}- u/${x.author}${x.is_submitter ? ' [OP]' : ''} (${x.score}) ${day(x.created_utc * 1000)} https://www.reddit.com${x.permalink}`);
+      out.push(`${pad}  ${clip(x.body, 1200)}`);
+      if (x.replies && x.replies.data) walk(x.replies.data.children, d + 1);
+    });
+    walk(j[1].data.children, 0);
+    return JSON.stringify({ text: out.join('\n') });
+  }
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const things = (a.mode === 'search' ? [...doc.querySelectorAll('.search-result-link')] : [...doc.querySelectorAll('div.thing.link:not(.promoted)')]).slice(0, +a.limit || 25);
+  things.forEach((e, i) => {
+    if (a.mode === 'search') {
+      const t = e.querySelector('a.search-title'); const meta = e.querySelector('.search-result-meta')?.textContent || '';
+      const pts = (meta.match(/([\d,]+) points?/) || [, 'hidden'])[1];
+      const com = (e.querySelector('.search-comments')?.textContent || '').replace(/ comments?/, '');
+      out.push(`${i + 1}. ${clip(t?.textContent, 200)}`, `   ${pts} points · ${com || 0} comments · ${e.querySelector('.search-subreddit-link')?.textContent || ''} · ${day(e.querySelector('time')?.getAttribute('datetime'))} · u/${e.querySelector('.author')?.textContent || '?'}`, `   ${(t?.href || '').replace('old.reddit.com', 'www.reddit.com')}`);
+    } else {
+      const d = e.dataset;
+      out.push(`${i + 1}. ${clip(e.querySelector('a.title')?.textContent, 200)}`, `   ${d.score} points · ${d.commentsCount} comments · r/${d.subreddit} · ${day(+d.timestamp)} · u/${d.author}`, `   https://www.reddit.com${d.permalink}`);
+    }
+  });
+  const next = [...doc.querySelectorAll('a[href*="after=t3_"]')].find((x) => /next/i.test(x.rel + ' ' + x.textContent))?.href;
+  const nextAfter = next ? new URL(next).searchParams.get('after') : null;
+  if (!things.length) out.push('(no results)');
+  if (nextAfter) out.push('', 'Next page: -a ' + nextAfter);
+  return JSON.stringify({ text: out.join('\n') });
+})
+EOF
+
+pace
+raw=$("$AB" eval "${JS}(${args})" 2>&1) || { echo "reddit-browser: ab eval failed: $raw" >&2; exit 1; }
+printf '%s' "$raw" | python3 -I -c '
+import json, sys
+raw = sys.stdin.read().strip()
+try:
+    res = json.loads(json.loads(raw))
+except Exception:
+    print("reddit-browser: unreadable answer: " + raw[:300], file=sys.stderr); sys.exit(1)
+if res.get("blocked"):
+    status, url = res.get("status"), res.get("url")
+    print(f"reddit-browser: Reddit refused the read (HTTP {status}, {url}).", file=sys.stderr); sys.exit(2)
+if res.get("error"):
+    print("reddit-browser: " + res["error"], file=sys.stderr); sys.exit(1)
+print(res["text"])
+' || {
+  code=$?
+  [ "$code" -eq 2 ] && echo $(( $(date +%s) + COOLDOWN_S )) > "$STATE/cooldown"
+  exit "$code"
+}
